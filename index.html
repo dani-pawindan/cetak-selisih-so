@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>SO Selisih Finder</title>
+  <style>
+    :root{font-family:Inter,system-ui,Arial,sans-serif;color:#172b4d;background:#f3f6fa}
+    *{box-sizing:border-box}body{margin:0}.wrap{max-width:1050px;margin:auto;padding:18px}
+    header{background:#102a43;color:white;padding:22px 18px}
+    header .inner{max-width:1050px;margin:auto}h1{margin:0 0 6px;font-size:24px}
+    header p{margin:0;color:#d9e2ec;font-size:13px}
+    .panel{background:white;border:1px solid #e3eaf2;border-radius:16px;padding:16px;margin:16px 0;box-shadow:0 4px 18px #102a430d}
+    .form{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+    label{display:block;font-size:12px;font-weight:700;margin-bottom:7px;color:#526579}
+    input{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px}
+    button{border:0;border-radius:10px;background:#1769aa;color:white;font-weight:700;padding:14px 20px;font-size:15px;cursor:pointer}
+    button:disabled{opacity:.6}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    .stat{background:#f4f7fb;padding:14px;border-radius:12px}.stat small{color:#627d98}
+    .stat strong{display:block;font-size:24px;margin-top:5px}
+    .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:620px}
+    th,td{text-align:left;padding:11px 9px;border-bottom:1px solid #e8eef5;font-size:13px}
+    th{background:#f4f7fb;color:#526579}td.num,th.num{text-align:right}
+    .minus{color:#c62828;font-weight:800}.muted{color:#627d98;font-size:13px}
+    .status{padding:12px;border-radius:10px;background:#edf5ff;color:#174a73;font-size:13px}
+    .empty{text-align:center;padding:28px;color:#627d98}
+    @media(max-width:680px){.form{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.wrap{padding:12px}h1{font-size:21px}}
+  </style>
+</head>
+<body>
+<header><div class="inner"><h1>SO SELISIH FINDER</h1><p>Pencarian barang minus berdasarkan kode toko dan tanggal Stock Opname</p></div></header>
+<main class="wrap">
+  <section class="panel">
+    <form id="searchForm" class="form">
+      <div><label for="storeId">KODE TOKO</label><input id="storeId" placeholder="Contoh: CC70" maxlength="12" required></div>
+      <div><label for="dateSo">TANGGAL SO</label><input id="dateSo" type="date" required></div>
+      <button id="searchBtn" type="submit">Cari Selisih</button>
+    </form>
+  </section>
+  <div id="status" class="status">Masukkan kode toko dan tanggal SO untuk memulai pencarian.</div>
+  <section id="summary" class="panel" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+      <h2 id="storeTitle" style="font-size:18px;margin:0">Hasil SO</h2>
+      <button id="refreshBtn" type="button" style="background:#176b55;padding:10px 14px">
+        ↻ Refresh Data
+      </button>
+    </div>
+    <p class="muted" id="lastUpdated" style="margin:0 0 14px">Belum ada pembaruan.</p>
+    <div class="stats">
+      <div class="stat"><small>Total item SO</small><strong id="totalSo">0</strong></div>
+      <div class="stat"><small>Item ada selisih</small><strong id="totalDiff">0</strong></div>
+      <div class="stat"><small>Barang minus terverifikasi</small><strong id="totalMinus">0</strong></div>
+    </div>
+  </section>
+  <section id="results" class="panel" hidden>
+    <h2 style="font-size:18px;margin:0 0 12px">Daftar Barang Minus</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>PLU</th><th>Deskripsi Barang</th><th class="num">Stok OH</th><th class="num">Stok Fisik</th><th class="num">Selisih</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="muted" id="note"></p>
+  </section>
+</main>
+<script>
+const form=document.getElementById('searchForm');
+const btn=document.getElementById('searchBtn');
+const refreshBtn=document.getElementById('refreshBtn');
+const statusBox=document.getElementById('status');
+const fmt=n=>Number(n).toLocaleString('id-ID');
+let lastSearch=null;
+let isLoading=false;
+
+async function loadReport(isRefresh=false){
+  if(!lastSearch && !isRefresh){
+    lastSearch={
+      storeId:document.getElementById('storeId').value.trim().toUpperCase(),
+      dateSo:document.getElementById('dateSo').value
+    };
+  }
+  if(!lastSearch?.storeId || !lastSearch?.dateSo)return;
+  if(isLoading)return;
+
+  isLoading=true;
+  btn.disabled=true;
+  refreshBtn.disabled=true;
+  btn.textContent=isRefresh?'Memperbarui...':'Mengambil data...';
+  refreshBtn.textContent='Memperbarui...';
+  statusBox.textContent=isRefresh
+    ?'Mengambil ulang data terbaru dari sumber API...'
+    :'Menghubungi server dan mengambil laporan SO...';
+
+  try{
+    const {storeId,dateSo}=lastSearch;
+    const url=`/api/prosentase-so?storeId=${encodeURIComponent(storeId)}&dateSo=${encodeURIComponent(dateSo)}&refresh=${Date.now()}`;
+    const response=await fetch(url,{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'Gagal mengambil data.');
+
+    document.getElementById('storeTitle').textContent=`${data.storeId} ${data.storeName||''} — ${data.tanggalSo||dateSo}`;
+    document.getElementById('totalSo').textContent=fmt(data.totalItemSo||0);
+    document.getElementById('totalDiff').textContent=fmt(data.totalItemSelisih||0);
+    document.getElementById('totalMinus').textContent=fmt(data.totalBarangMinusTerdeteksi||0);
+    document.getElementById('summary').hidden=false;
+
+    const rows=document.getElementById('rows');
+    rows.replaceChildren();
+    for(const item of (data.minusItems||[])){
+      const tr=document.createElement('tr');
+      [item.plu,item.namaBarang,fmt(item.stockOhToko),fmt(item.stockFisik),fmt(item.plusMinus)].forEach((value,i)=>{
+        const td=document.createElement('td');
+        td.textContent=value;
+        if(i>=2)td.className='num';
+        if(i===4)td.classList.add('minus');
+        tr.appendChild(td);
+      });
+      rows.appendChild(tr);
+    }
+
+    const now=new Date();
+    document.getElementById('lastUpdated').textContent=
+      'Pembaruan terakhir: '+now.toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'medium'});
+    document.getElementById('note').textContent=data.catatan||'';
+    document.getElementById('results').hidden=false;
+    statusBox.textContent=data.minusItems?.length
+      ?`Selesai. Ditemukan ${fmt(data.minusItems.length)} barang minus yang memiliki data mutasi.`
+      :'Pembaruan selesai. Belum ada barang minus yang dapat diverifikasi dari data mutasi.';
+  }catch(err){
+    statusBox.textContent='Gagal memperbarui: '+err.message+' Data terakhir yang sudah tampil tidak dihapus.';
+  }finally{
+    isLoading=false;
+    btn.disabled=false;
+    refreshBtn.disabled=false;
+    btn.textContent='Cari Selisih';
+    refreshBtn.textContent='↻ Refresh Data';
+  }
+}
+
+form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  lastSearch=null;
+  await loadReport(false);
+});
+refreshBtn.addEventListener('click',()=>loadReport(true));
+</script>
+</body>
+</html>
